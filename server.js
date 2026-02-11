@@ -1,138 +1,143 @@
-const express = require("express");
-const sqlite3 = require("sqlite3").verbose();
-const session = require("express-session");
-const bodyParser = require("body-parser");
-const path = require("path");
-
+const express = require('express');
 const app = express();
-const db = new sqlite3.Database("./database.db");
+const bodyParser = require('body-parser');
+const sqlite3 = require('sqlite3').verbose();
+const path = require('path');
+const session = require('express-session');
 
-app.use(bodyParser.urlencoded({ extended: true }));
-app.use(express.static("public"));
-
+// Configurações
+app.use(bodyParser.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(express.static(path.join(__dirname, 'public')));
 app.use(session({
-    secret: "segredo123",
+    secret: 'segredo123',
     resave: false,
     saveUninitialized: true
 }));
 
-// Criar tabelas
-db.serialize(() => {
-    db.run(`CREATE TABLE IF NOT EXISTS usuarios (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        usuario TEXT,
-        senha TEXT
-    )`);
+// Banco SQLite
+const db = new sqlite3.Database('./database.db', (err) => {
+    if (err) console.log(err);
+    else console.log('Banco SQLite conectado');
+});
 
+// Criar tabelas se não existirem
+db.serialize(()=>{
     db.run(`CREATE TABLE IF NOT EXISTS clientes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         tipo TEXT,
         nome TEXT,
         documento TEXT
     )`);
-
     db.run(`CREATE TABLE IF NOT EXISTS produtos (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         nome TEXT,
         preco REAL
     )`);
-
     db.run(`CREATE TABLE IF NOT EXISTS os (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        numero INTEGER,
         cliente TEXT,
         produto TEXT,
         valor REAL,
         status TEXT
     )`);
-
-    db.get("SELECT * FROM usuarios WHERE usuario = 'admin'", (err, row) => {
-        if (!row) {
-            db.run("INSERT INTO usuarios (usuario, senha) VALUES ('admin', '123456')");
-        }
-    });
 });
 
-// Middleware login
-function verificarLogin(req, res, next) {
-    if (!req.session.usuario) return res.redirect("/");
-    next();
+// Login simples
+app.get('/login', (req,res)=>{
+    res.sendFile(path.join(__dirname,'public/login.html'));
+});
+app.post('/login',(req,res)=>{
+    const {usuario,senha} = req.body;
+    if(usuario==='admin' && senha==='123456'){
+        req.session.user = usuario;
+        res.redirect('/');
+    }else{
+        res.send('Usuário ou senha incorretos');
+    }
+});
+
+// Logout
+app.get('/logout',(req,res)=>{
+    req.session.destroy();
+    res.redirect('/login');
+});
+
+// Middleware para proteger rotas
+function checkLogin(req,res,next){
+    if(req.session.user) next();
+    else res.redirect('/login');
 }
 
-// LOGIN
-app.get("/", (req, res) => {
-    res.sendFile(path.join(__dirname, "public/login.html"));
+// Dashboard
+app.get('/', checkLogin, (req,res)=>{
+    res.sendFile(path.join(__dirname,'public/dashboard.html'));
 });
 
-app.post("/login", (req, res) => {
-    const { usuario, senha } = req.body;
-    db.get("SELECT * FROM usuarios WHERE usuario = ? AND senha = ?", 
-    [usuario, senha], (err, row) => {
-        if (row) {
-            req.session.usuario = usuario;
-            res.redirect("/dashboard");
-        } else {
-            res.send("Login inválido");
-        }
+// Cadastrar Cliente
+app.post('/clientes', checkLogin, (req,res)=>{
+    const {tipo,nome,documento} = req.body;
+    db.run(`INSERT INTO clientes (tipo,nome,documento) VALUES (?,?,?)`, [tipo,nome,documento], function(err){
+        if(err) console.log(err);
+        res.sendStatus(200);
     });
 });
 
-// DASHBOARD
-app.get("/dashboard", verificarLogin, (req, res) => {
-    res.sendFile(path.join(__dirname, "public/dashboard.html"));
-});
-
-// CADASTRAR CLIENTE
-app.post("/clientes", verificarLogin, (req, res) => {
-    const { tipo, nome, documento } = req.body;
-    db.run("INSERT INTO clientes (tipo, nome, documento) VALUES (?, ?, ?)",
-    [tipo, nome, documento], () => {
-        res.redirect("/dashboard");
+// Cadastrar Produto
+app.post('/produtos', checkLogin, (req,res)=>{
+    const {nome,preco} = req.body;
+    db.run(`INSERT INTO produtos (nome,preco) VALUES (?,?)`, [nome,preco], function(err){
+        if(err) console.log(err);
+        res.sendStatus(200);
     });
 });
 
-// CADASTRAR PRODUTO
-app.post("/produtos", verificarLogin, (req, res) => {
-    const { nome, preco } = req.body;
-    db.run("INSERT INTO produtos (nome, preco) VALUES (?, ?)",
-    [nome, preco], () => {
-        res.redirect("/dashboard");
+// Criar OS com número sequencial
+app.post('/os', checkLogin, (req,res)=>{
+    const {cliente,produto,valor} = req.body;
+    db.get(`SELECT MAX(numero) as max FROM os`, (err,row)=>{
+        if(err) console.log(err);
+        const proximoNumero = (row.max || 0) + 1;
+        db.run(`INSERT INTO os (numero,cliente,produto,valor,status) VALUES (?,?,?,?,?)`,
+        [proximoNumero,cliente,produto,valor,'Aberta'], function(err){
+            if(err) console.log(err);
+            res.json({numero:proximoNumero});
+        });
     });
 });
 
-// CADASTRAR OS
-app.post("/os", verificarLogin, (req, res) => {
-    const { cliente, produto, valor } = req.body;
-    db.run("INSERT INTO os (cliente, produto, valor, status) VALUES (?, ?, ?, 'Aberta')",
-    [cliente, produto, valor], () => {
-        res.redirect("/dashboard");
+// Finalizar OS
+app.get('/os/finalizar/:id', checkLogin, (req,res)=>{
+    const id = req.params.id;
+    db.run(`UPDATE os SET status='Finalizada' WHERE id=?`, [id], function(err){
+        if(err) console.log(err);
+        res.sendStatus(200);
     });
 });
 
-// RELATÓRIOS
-app.get("/relatorio/clientes", verificarLogin, (req, res) => {
-    db.all("SELECT * FROM clientes", (err, rows) => {
+// Relatórios
+app.get('/relatorio/clientes', checkLogin, (req,res)=>{
+    db.all(`SELECT * FROM clientes`, (err,rows)=>{
+        if(err) console.log(err);
+        res.json(rows);
+    });
+});
+app.get('/relatorio/produtos', checkLogin, (req,res)=>{
+    db.all(`SELECT * FROM produtos`, (err,rows)=>{
+        if(err) console.log(err);
+        res.json(rows);
+    });
+});
+app.get('/relatorio/os', checkLogin, (req,res)=>{
+    db.all(`SELECT * FROM os`, (err,rows)=>{
+        if(err) console.log(err);
         res.json(rows);
     });
 });
 
-app.get("/relatorio/produtos", verificarLogin, (req, res) => {
-    db.all("SELECT * FROM produtos", (err, rows) => {
-        res.json(rows);
-    });
-});
-
-app.get("/relatorio/os", verificarLogin, (req, res) => {
-    db.all("SELECT * FROM os", (err, rows) => {
-        rows = rows.map(os => ({
-            ...os,
-            status: os.status || "Aberta"
-        }));
-        res.json(rows);
-    });
-});
-
+// Servidor
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-
-    console.log("Servidor rodando em http://localhost:3000");
+app.listen(PORT,()=>{
+    console.log(`Servidor rodando na porta ${PORT}`);
 });
