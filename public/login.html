@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Login</title>
+<style>
+body {
+    background: linear-gradient(135deg, #1e3c72, #2a5298);
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    height:100vh;
+    font-family:Arial;
+}
+form {
+    background:white;
+    padding:30px;
+    border-radius:10px;
+    width:300px;
+}
+input, button {
+    width:100%;
+    padding:10px;
+    margin:10px 0;
+}
+button {
+    background:#2a5298;
+    color:white;
+    border:none;
+}
+</style>
+</head>
+<body>
+<form method="POST" action="/login">
+<h2>Login Sistema</h2>
+<input type="text" name="usuario" placeholder="Usuário">
+<input type="password" name="senha" placeholder="Senha">
+<button type="submit">Entrar</button>
+</form>
+</body>
+</html>
